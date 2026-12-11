@@ -34,6 +34,16 @@ uv sync
 uv run pytest
 ```
 
+## Lap viewer
+
+A static web viewer (TypeScript, Vite, Canvas 2D) replays exported laps: speed-coloured
+racing line, a ghost car, speed against distance and a G-G diagram. Requires Node 20.
+
+```bash
+uv run python scripts/export_telemetry.py   # writes telemetry/
+cd viewer && npm install && npm run dev
+```
+
 ## License
 
 MIT
