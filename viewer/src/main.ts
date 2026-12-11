@@ -1,4 +1,5 @@
 import "./style.css";
+import { LIVERIES, drawCar } from "./car";
 import {
   type Index,
   type Lap,
@@ -11,9 +12,10 @@ import {
   sampleAt,
   timeAtDistance,
 } from "./data";
+import { type World, buildWorld, drawWorld } from "./world";
 
-const COLOR_A = "#38bdf8";
-const COLOR_B = "#f472b6";
+const COLOR_A = "#3d7cf2";
+const COLOR_B = "#e3342f";
 const G = 9.81;
 const RAMP = [
   [109, 40, 217],
@@ -22,6 +24,7 @@ const RAMP = [
   [250, 204, 21],
 ];
 const BUCKETS = 32;
+const CHART_FONT = "italic bold 10px 'Arial Narrow', Arial, sans-serif";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -38,6 +41,9 @@ function formatTime(t: number): string {
   return `${m}:${(t - 60 * m).toFixed(3).padStart(6, "0")}`;
 }
 
+/** "pursuit-cautious" -> "CAU": last word, three letters, like a timing-screen code. */
+const code = (run: string) => (run.split(/[-_]/).pop() ?? run).slice(0, 3).toUpperCase();
+
 // ---- canvases ---------------------------------------------------------------
 
 interface Surface {
@@ -47,6 +53,8 @@ interface Surface {
   h: number;
   dpr: number;
 }
+
+let needsFit = true;
 
 function surface(id: string): Surface {
   const canvas = $<HTMLCanvasElement>(id);
@@ -70,13 +78,10 @@ const gg = surface("gg");
 
 interface Scene {
   track: TrackData;
+  world: World;
   a: Lap;
   b: Lap | null;
-  surface: Path2D;
-  edges: Path2D;
-  start: Path2D;
   speedPaths: Path2D[]; // lap A split into speed buckets
-  ghostPath: Path2D | null;
   vMin: number;
   vMax: number;
   gMax: number;
@@ -88,34 +93,12 @@ let scene: Scene | null = null;
 let time = 0;
 let playing = false;
 let rate = 1;
-let follow = false;
-let needsFit = true;
-const view = { cx: 0, cy: 0, scale: 1 };
+let follow = true;
+let showSpeed = false;
+const view = { cx: 0, cy: 0, scale: 6 };
+const cache = { canvas: document.createElement("canvas"), key: "" };
 
 function buildScene(track: TrackData, a: Lap, b: Lap | null): Scene {
-  const n = track.x.length;
-  const surf = new Path2D();
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    surf.moveTo(track.left_x[i], track.left_y[i]);
-    surf.lineTo(track.left_x[j], track.left_y[j]);
-    surf.lineTo(track.right_x[j], track.right_y[j]);
-    surf.lineTo(track.right_x[i], track.right_y[i]);
-    surf.closePath();
-  }
-  const edges = new Path2D();
-  for (const [xs, ys] of [
-    [track.left_x, track.left_y],
-    [track.right_x, track.right_y],
-  ]) {
-    edges.moveTo(xs[0], ys[0]);
-    for (let i = 1; i < n; i++) edges.lineTo(xs[i], ys[i]);
-    edges.closePath();
-  }
-  const start = new Path2D();
-  start.moveTo(track.left_x[0], track.left_y[0]);
-  start.lineTo(track.right_x[0], track.right_y[0]);
-
   const vs = b ? [...a.v, ...b.v] : a.v;
   const vMin = Math.min(...vs);
   const vMax = Math.max(...vs);
@@ -126,22 +109,13 @@ function buildScene(track: TrackData, a: Lap, b: Lap | null): Scene {
     p.moveTo(a.x[i], a.y[i]);
     p.lineTo(a.x[i + 1], a.y[i + 1]);
   }
-  let ghostPath: Path2D | null = null;
-  if (b) {
-    ghostPath = new Path2D();
-    ghostPath.moveTo(b.x[0], b.y[0]);
-    for (let i = 1; i < b.x.length; i++) ghostPath.lineTo(b.x[i], b.y[i]);
-  }
   const accels = [a, ...(b ? [b] : [])].flatMap((l) => [...l.ax, ...l.ay].map(Math.abs));
   return {
     track,
+    world: buildWorld(map.ctx, track),
     a,
     b,
-    surface: surf,
-    edges,
-    start,
     speedPaths,
-    ghostPath,
     vMin,
     vMax,
     gMax: Math.max(2, Math.ceil(Math.max(...accels) / G)),
@@ -157,43 +131,21 @@ function fitView(): void {
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   view.cx = (x0 + x1) / 2;
   view.cy = (y0 + y1) / 2;
-  view.scale = 0.92 * Math.min(map.w / (x1 - x0), map.h / (y1 - y0));
+  view.scale = 0.85 * Math.min(map.w / (x1 - x0), map.h / (y1 - y0));
 }
 
 function setFollow(on: boolean): void {
   follow = on;
   $("follow").setAttribute("aria-pressed", String(on));
-  if (on) view.scale = Math.max(view.scale, 4);
+  if (on) view.scale = Math.max(view.scale, 6);
 }
 
 // ---- drawing ----------------------------------------------------------------
 
-function drawCar(ctx: CanvasRenderingContext2D, s: Sample, color: string, alpha: number): void {
-  const len = Math.max(5.6, 16 / view.scale);
-  const wid = len * 0.36;
-  ctx.save();
-  ctx.translate(s.x, s.y);
-  ctx.rotate(s.psi);
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = color;
-  ctx.strokeStyle = "#0f1115";
-  ctx.lineWidth = 1.5 / view.scale;
-  ctx.beginPath();
-  ctx.moveTo(len / 2, 0);
-  ctx.lineTo(len / 4, wid / 2);
-  ctx.lineTo(-len / 2, wid / 2);
-  ctx.lineTo(-len / 2, -wid / 2);
-  ctx.lineTo(len / 4, -wid / 2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-}
-
 function drawMap(sa: Sample, sb: Sample | null): void {
   const { ctx, w, h, dpr } = map;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = "#0f1115";
+  ctx.fillStyle = "#3d6a2a";
   ctx.fillRect(0, 0, w, h);
   if (!scene) return;
   if (needsFit && w > 1 && h > 1) {
@@ -207,34 +159,45 @@ function drawMap(sa: Sample, sb: Sample | null): void {
   const k = view.scale;
   // world -> screen, with y pointing up
   ctx.setTransform(dpr * k, 0, 0, -dpr * k, dpr * (w / 2 - view.cx * k), dpr * (h / 2 + view.cy * k));
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.fillStyle = "#262a32";
-  ctx.fill(scene.surface);
-  ctx.strokeStyle = "#5b6270";
-  ctx.lineWidth = 1 / k;
-  ctx.stroke(scene.edges);
-  ctx.strokeStyle = "#f4f4f5";
-  ctx.lineWidth = 2.5 / k;
-  ctx.stroke(scene.start);
-
-  if (scene.ghostPath) {
-    ctx.strokeStyle = COLOR_B;
-    ctx.globalAlpha = 0.55;
-    ctx.lineWidth = 1.5 / k;
-    ctx.stroke(scene.ghostPath);
-    ctx.globalAlpha = 1;
+  const half = [w / 2 / k, h / 2 / k];
+  const rect: [number, number, number, number] = [
+    view.cx - half[0],
+    view.cy - half[1],
+    view.cx + half[0],
+    view.cy + half[1],
+  ];
+  const worldToScreen = ctx.getTransform();
+  if (follow) {
+    drawWorld(ctx, scene.world, k, rect);
+  } else {
+    // static camera: render the scenery once and reuse the bitmap
+    const key = `${scene.track.name},${view.cx},${view.cy},${k},${map.canvas.width},${map.canvas.height}`;
+    if (cache.key !== key) {
+      cache.canvas.width = map.canvas.width;
+      cache.canvas.height = map.canvas.height;
+      const c = cache.canvas.getContext("2d")!;
+      c.setTransform(worldToScreen);
+      drawWorld(c, scene.world, k, rect);
+      cache.key = key;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(cache.canvas, 0, 0);
+    ctx.setTransform(worldToScreen);
   }
-  ctx.lineWidth = 3 / k;
-  scene.speedPaths.forEach((p, i) => {
-    ctx.strokeStyle = ramp((i + 0.5) / BUCKETS);
-    ctx.stroke(p);
-  });
-  if (sb) drawCar(ctx, sb, COLOR_B, 0.75);
-  drawCar(ctx, sa, COLOR_A, 1);
+  if (showSpeed) {
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(0.8, 3 / k);
+    scene.speedPaths.forEach((p, i) => {
+      ctx.strokeStyle = ramp((i + 0.5) / BUCKETS);
+      ctx.stroke(p);
+    });
+  }
+  const grow = Math.max(1, 16 / (5.6 * k));
+  if (sb) drawCar(ctx, sb, LIVERIES[1], grow, 0.8);
+  drawCar(ctx, sa, LIVERIES[0], grow, 1);
 }
 
-const PAD = { l: 38, r: 8, t: 8, b: 20 };
+const PAD = { l: 34, r: 10, t: 8, b: 18 };
 
 function traceGeometry() {
   const pw = trace.w - PAD.l - PAD.r;
@@ -255,9 +218,9 @@ function drawTrace(sa: Sample, sb: Sample | null): void {
   ctx.clearRect(0, 0, w, h);
   if (!scene) return;
   const { ph, vTop, sx, sy } = traceGeometry();
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.fillStyle = "#8b93a1";
-  ctx.strokeStyle = "#262a33";
+  ctx.font = CHART_FONT;
+  ctx.fillStyle = "#aab0bb";
+  ctx.strokeStyle = "rgba(255,255,255,0.1)";
   ctx.lineWidth = 1;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
@@ -272,7 +235,7 @@ function drawTrace(sa: Sample, sb: Sample | null): void {
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (let km = 0; km * 1000 <= scene.track.length; km++) {
-    ctx.fillText(`${km} km`, sx(km * 1000), PAD.t + ph + 5);
+    ctx.fillText(`${km} KM`, sx(km * 1000), PAD.t + ph + 4);
   }
   const line = (lap: Lap, color: string, width: number) => {
     ctx.strokeStyle = color;
@@ -284,16 +247,18 @@ function drawTrace(sa: Sample, sb: Sample | null): void {
   if (scene.b) line(scene.b, COLOR_B, 1.25);
   line(scene.a, COLOR_A, 1.5);
 
-  ctx.strokeStyle = "#e5e7eb55";
+  ctx.strokeStyle = "rgba(255,210,0,0.6)";
   ctx.beginPath();
   ctx.moveTo(sx(sa.s), PAD.t);
   ctx.lineTo(sx(sa.s), PAD.t + ph);
   ctx.stroke();
   const dot = (s: Sample, color: string) => {
     ctx.fillStyle = color;
+    ctx.strokeStyle = "#fff";
     ctx.beginPath();
     ctx.arc(sx(s.s), sy(s.v), 4, 0, 2 * Math.PI);
     ctx.fill();
+    ctx.stroke();
   };
   if (sb) dot(sb, COLOR_B);
   dot(sa, COLOR_A);
@@ -303,23 +268,22 @@ function drawGG(): void {
   const { ctx, w, h, dpr } = gg;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  if (!scene) return;
   const r = Math.min(w, h) / 2 - 18;
-  if (r <= 0) return; // not laid out yet
+  if (!scene || r <= 0) return; // not laid out yet
   const cx = w / 2;
   const cy = h / 2;
   const k = r / (scene.gMax * G);
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = CHART_FONT;
   ctx.lineWidth = 1;
-  ctx.strokeStyle = "#262a33";
-  ctx.fillStyle = "#8b93a1";
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.fillStyle = "#aab0bb";
   ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
   for (let g = 1; g <= scene.gMax; g++) {
     ctx.beginPath();
     ctx.arc(cx, cy, g * G * k, 0, 2 * Math.PI);
     ctx.stroke();
-    ctx.fillText(`${g}g`, cx + g * G * k * 0.71 + 2, cy - g * G * k * 0.71);
+    if (g % 2 === 0 || scene.gMax <= 3) ctx.fillText(`${g}G`, cx + g * G * k * 0.71 + 2, cy - g * G * k * 0.71);
   }
   ctx.beginPath();
   ctx.moveTo(cx - r, cy);
@@ -328,15 +292,15 @@ function drawGG(): void {
   ctx.lineTo(cx, cy + r);
   ctx.stroke();
   ctx.textAlign = "center";
-  ctx.fillText("accel", cx, cy - r - 2);
+  ctx.fillText("ACCEL", cx, cy - r - 2);
   ctx.textBaseline = "top";
-  ctx.fillText("brake", cx, cy + r + 2);
+  ctx.fillText("BRAKE", cx, cy + r + 2);
   // x: lateral (left turn plotted left), y: longitudinal (accel up)
   const px = (ay: number) => cx - ay * k;
   const py = (ax: number) => cy - ax * k;
   const cloud = (lap: Lap, color: string) => {
     ctx.fillStyle = color;
-    ctx.globalAlpha = 0.18;
+    ctx.globalAlpha = 0.2;
     for (let i = 0; i < lap.ax.length; i += 2) ctx.fillRect(px(lap.ay[i]) - 1, py(lap.ax[i]) - 1, 2, 2);
     ctx.globalAlpha = 1;
   };
@@ -354,9 +318,11 @@ function drawGG(): void {
     ctx.stroke();
     const s = sampleAt(lap, time);
     ctx.fillStyle = color;
+    ctx.strokeStyle = "#fff";
     ctx.beginPath();
     ctx.arc(px(s.ay), py(s.ax), 5, 0, 2 * Math.PI);
     ctx.fill();
+    ctx.stroke();
   };
   if (scene.b) cloud(scene.b, COLOR_B);
   cloud(scene.a, COLOR_A);
@@ -364,13 +330,48 @@ function drawGG(): void {
   trail(scene.a, COLOR_A);
 }
 
-function setBars(suffix: string, s: Sample): void {
+function setCarBox(suffix: string, s: Sample): void {
   $(`speed-${suffix}`).textContent = (s.v * 3.6).toFixed(0);
+  $(`thr-${suffix}`).style.width = `${100 * Math.max(0, s.pedal)}%`;
+  $(`brk-${suffix}`).style.width = `${100 * Math.max(0, -s.pedal)}%`;
   $(`steer-${suffix}`).style.left = `${50 - 50 * s.steer}%`; // positive steer = left
-  const pedal = $(`pedal-${suffix}`);
-  pedal.style.width = `${50 * Math.abs(s.pedal)}%`;
-  pedal.style.left = s.pedal >= 0 ? "50%" : `${50 - 50 * Math.abs(s.pedal)}%`;
-  pedal.style.background = s.pedal >= 0 ? "#22c55e" : "#ef4444";
+}
+
+interface Entry {
+  id: "a" | "b";
+  lap: Lap;
+  s: Sample;
+}
+
+/** Running order like a timing tower: by distance, interval measured at the same point. */
+function updateTower(entries: Entry[]): void {
+  const finished = (e: Entry) => e.lap.completed && time >= duration(e.lap);
+  entries.sort((p, q) => {
+    if (finished(p) && finished(q)) return duration(p.lap) - duration(q.lap);
+    return q.s.s - p.s.s;
+  });
+  const leader = entries[0];
+  entries.forEach((e, i) => {
+    const row = $(`row-${e.id}`);
+    row.style.order = String(i);
+    row.querySelector(".pos")!.textContent = String(i + 1);
+    $(`pos-${e.id}`).textContent = String(i + 1);
+    const gapEl = row.querySelector<HTMLElement>(".gap")!;
+    gapEl.classList.toggle("leader", i === 0);
+    if (i === 0) {
+      gapEl.textContent = finished(e) ? formatTime(duration(e.lap)) : "LEADER";
+      return;
+    }
+    if (!e.lap.completed && time >= duration(e.lap)) {
+      gapEl.textContent = "DNF";
+      return;
+    }
+    const tLeader = finished(e) ? duration(leader.lap) : timeAtDistance(leader.lap, e.s.s);
+    const tSelf = finished(e) ? duration(e.lap) : time;
+    gapEl.textContent = tLeader === null ? "–" : `+${Math.max(0, tSelf - tLeader).toFixed(3)}`;
+  });
+  const done = entries.every((e) => time >= duration(e.lap));
+  $("lap-no").textContent = done ? "FINISH" : "1 / 1";
 }
 
 function render(): void {
@@ -383,25 +384,31 @@ function render(): void {
   drawMap(sa, sb);
   drawTrace(sa, sb);
   drawGG();
-  setBars("a", sa);
-  if (sb) setBars("b", sb);
+  setCarBox("a", sa);
+  const entries: Entry[] = [{ id: "a", lap: scene.a, s: sa }];
+  if (scene.b && sb) {
+    setCarBox("b", sb);
+    entries.push({ id: "b", lap: scene.b, s: sb });
+  }
+  updateTower(entries);
   $("clock").textContent = formatTime(time);
   ($("scrub") as HTMLInputElement).value = String(time);
-  $("dist").textContent = `${(sa.s / 1000).toFixed(2)} km`;
-  const tb = scene.b ? timeAtDistance(scene.b, sa.s) : null;
-  const ta = timeAtDistance(scene.a, sa.s);
-  $("gap").textContent = tb !== null && ta !== null ? `${tb - ta >= 0 ? "+" : ""}${(tb - ta).toFixed(2)}` : "–";
 }
 
 // ---- loading and controls -----------------------------------------------------
-
-const lapLabel = (lap: Lap | null) =>
-  !lap ? "–" : lap.completed && lap.lap_time !== null ? formatTime(lap.lap_time) : "DNF";
 
 function fillSelect(id: string, values: string[], keep: string | null, extra: string[] = []): void {
   const sel = $<HTMLSelectElement>(id);
   sel.replaceChildren(...[...extra, ...values].map((v) => new Option(v, v)));
   if (keep && [...extra, ...values].includes(keep)) sel.value = keep;
+}
+
+function towerRow(id: "a" | "b", run: string): HTMLLIElement {
+  const li = document.createElement("li");
+  li.id = `row-${id}`;
+  li.innerHTML = `<span class="pos"></span><i class="stripe ${id}"></i><b></b><span class="gap"></span>`;
+  li.querySelector("b")!.textContent = code(run);
+  return li;
 }
 
 async function load(): Promise<void> {
@@ -417,24 +424,24 @@ async function load(): Promise<void> {
       hasB ? loadLap(runB, track) : Promise.resolve(null),
     ]);
     scene = buildScene(t, a, b);
-    $("status").textContent = `${t.name} · ${(t.length / 1000).toFixed(2)} km`;
+    $("status").textContent = "";
   } catch (err) {
     scene = null;
     $("status").textContent = `Could not load telemetry: ${(err as Error).message}`;
     return;
   }
+  $("track-name").textContent = `${scene.track.name} · ${(scene.track.length / 1000).toFixed(3)} km`;
+  $("code-a").textContent = code(runA);
   $("name-a").textContent = runA;
+  $("code-b").textContent = hasB ? code(runB) : "—";
   $("name-b").textContent = hasB ? runB : "no ghost";
-  $("lap-a").textContent = lapLabel(scene.a);
-  $("lap-b").textContent = lapLabel(scene.b);
-  document.querySelector<HTMLElement>(".card.b")!.style.opacity = hasB ? "1" : "0.4";
-  $("v-min").textContent = `${(scene.vMin * 3.6).toFixed(0)} km/h`;
-  $("v-max").textContent = `${(scene.vMax * 3.6).toFixed(0)} km/h`;
-  const scrub = $<HTMLInputElement>("scrub");
-  scrub.max = String(scene.end);
+  $("car-b").classList.toggle("ghosted", !hasB);
+  $("tower").replaceChildren(towerRow("a", runA), ...(hasB ? [towerRow("b", runB)] : []));
+  $("v-min").textContent = `${(scene.vMin * 3.6).toFixed(0)} KM/H`;
+  $("v-max").textContent = `${(scene.vMax * 3.6).toFixed(0)} KM/H`;
+  $<HTMLInputElement>("scrub").max = String(scene.end);
   time = 0;
   needsFit = true;
-  if (follow) setFollow(true);
 }
 
 function onRunAChange(): void {
@@ -466,6 +473,11 @@ function wireControls(): void {
     fitView();
   });
   $("follow").addEventListener("click", () => setFollow(!follow));
+  $("speedmap").addEventListener("click", () => {
+    showSpeed = !showSpeed;
+    $("speedmap").setAttribute("aria-pressed", String(showSpeed));
+    $("legend").hidden = !showSpeed;
+  });
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLSelectElement) return;
     if (e.code === "Space") {
