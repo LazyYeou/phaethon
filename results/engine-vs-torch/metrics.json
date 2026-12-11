@@ -1,0 +1,69 @@
+{
+  "meta": {
+    "python": "3.11.18",
+    "numpy": "2.4.6",
+    "torch": "2.15.0+cpu",
+    "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "threads": 4,
+    "dtype": "float32",
+    "measure": "median of 50 forward+backward+Adam steps"
+  },
+  "rows": [
+    {
+      "hidden": 64,
+      "batch": 64,
+      "phaethon_ms": 0.197,
+      "torch_ms": 0.364,
+      "slowdown": 0.54
+    },
+    {
+      "hidden": 64,
+      "batch": 256,
+      "phaethon_ms": 0.501,
+      "torch_ms": 0.435,
+      "slowdown": 1.15
+    },
+    {
+      "hidden": 64,
+      "batch": 1024,
+      "phaethon_ms": 1.295,
+      "torch_ms": 0.568,
+      "slowdown": 2.28
+    },
+    {
+      "hidden": 64,
+      "batch": 4096,
+      "phaethon_ms": 6.753,
+      "torch_ms": 1.556,
+      "slowdown": 4.34
+    },
+    {
+      "hidden": 256,
+      "batch": 64,
+      "phaethon_ms": 1.044,
+      "torch_ms": 0.523,
+      "slowdown": 2.0
+    },
+    {
+      "hidden": 256,
+      "batch": 256,
+      "phaethon_ms": 1.53,
+      "torch_ms": 0.781,
+      "slowdown": 1.96
+    },
+    {
+      "hidden": 256,
+      "batch": 1024,
+      "phaethon_ms": 7.134,
+      "torch_ms": 1.765,
+      "slowdown": 4.04
+    },
+    {
+      "hidden": 256,
+      "batch": 4096,
+      "phaethon_ms": 24.875,
+      "torch_ms": 6.428,
+      "slowdown": 3.87
+    }
+  ]
+}
