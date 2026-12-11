@@ -1,0 +1,13 @@
+# Generic open-wheel race car. APPROXIMATE public-domain magnitudes, not team data.
+mass: 800.0          # kg, car + driver
+lf: 1.7              # m, centre of gravity to front axle
+lr: 1.9              # m, centre of gravity to rear axle
+width: 2.0           # m
+max_steer: 0.35      # rad, road-wheel angle
+max_steer_rate: 1.5  # rad/s
+max_power: 750000.0  # W
+max_drive_accel: 12.0  # m/s^2, traction-limited launch
+mu: 1.6              # tyre-road friction coefficient (slicks)
+cd_a: 1.1            # m^2, drag coefficient x frontal area
+cl_a: 3.5            # m^2, downforce coefficient x area
+rho: 1.2             # kg/m^3, air density
