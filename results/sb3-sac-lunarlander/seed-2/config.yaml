@@ -1,0 +1,14 @@
+env: LunarLanderContinuous-v3
+total_steps: 300000
+buffer_size: 1000000
+batch_size: 256
+learning_starts: 10000
+actor_lr: 0.00073
+critic_lr: 0.00073
+gamma: 0.99
+tau: 0.01
+hidden: 256
+init_alpha: 1.0
+log_every: 2000
+seed: 2
+sb3_version: 2.9.2
