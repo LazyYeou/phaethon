@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Phaethon · lap viewer</title>
+  </head>
+  <body>
+    <header>
+      <div class="brand">Phaethon <span>lap viewer</span></div>
+      <label>Circuit <select id="track"></select></label>
+      <label><i class="swatch a"></i>Car <select id="run-a"></select></label>
+      <label><i class="swatch b"></i>Ghost <select id="run-b"></select></label>
+      <div id="status" role="status"></div>
+    </header>
+
+    <main>
+      <section class="map-wrap">
+        <canvas id="map" aria-label="Track map with both cars"></canvas>
+        <div class="map-tools">
+          <button id="follow" type="button" aria-pressed="false">Follow car</button>
+          <button id="fit" type="button">Fit track</button>
+        </div>
+        <div class="legend" aria-hidden="true">
+          <span id="v-min"></span><i class="ramp"></i><span id="v-max"></span>
+        </div>
+      </section>
+
+      <aside>
+        <div class="cards">
+          <div class="card car a">
+            <div class="card-head"><i class="swatch a"></i><span id="name-a"></span></div>
+            <div class="big"><span id="speed-a">0</span><small>km/h</small></div>
+            <div class="row"><span>Lap</span><b id="lap-a"></b></div>
+            <div class="bars">
+              <div class="bar steer"><i id="steer-a"></i></div>
+              <div class="bar pedal"><i id="pedal-a"></i></div>
+            </div>
+          </div>
+          <div class="card car b">
+            <div class="card-head"><i class="swatch b"></i><span id="name-b"></span></div>
+            <div class="big"><span id="speed-b">0</span><small>km/h</small></div>
+            <div class="row"><span>Lap</span><b id="lap-b"></b></div>
+            <div class="bars">
+              <div class="bar steer"><i id="steer-b"></i></div>
+              <div class="bar pedal"><i id="pedal-b"></i></div>
+            </div>
+          </div>
+          <div class="card gap">
+            <div class="card-head">Gap to ghost</div>
+            <div class="big"><span id="gap">–</span><small>s</small></div>
+            <div class="row"><span>Distance</span><b id="dist"></b></div>
+          </div>
+        </div>
+        <figure>
+          <figcaption>Speed vs distance <small>click to jump</small></figcaption>
+          <canvas id="trace" aria-label="Speed trace"></canvas>
+        </figure>
+        <figure>
+          <figcaption>G-G diagram</figcaption>
+          <canvas id="gg" aria-label="Lateral against longitudinal acceleration"></canvas>
+        </figure>
+      </aside>
+    </main>
+
+    <footer>
+      <button id="play" type="button" aria-label="Play">▶</button>
+      <span id="clock">0:00.000</span>
+      <input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Time" />
+      <label>Speed
+        <select id="rate">
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+          <option value="8">8×</option>
+        </select>
+      </label>
+      <span class="hint">Space play · ←/→ ±1 s · wheel zoom · drag pan</span>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
