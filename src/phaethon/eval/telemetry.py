@@ -75,11 +75,17 @@ def _write(path: Path, payload: dict[str, Any]) -> None:
     path.write_bytes(gzip.compress(data, mtime=0))
 
 
-def export_track(track: Track, out_dir: Path) -> Path:
+def export_track(track: Track, out_dir: Path, raceline: Track | None = None) -> Path:
+    """Centerline and edges, plus the reference racing line when given."""
     path = out_dir / "tracks" / f"{track.name}.json.gz"
+    line = (
+        {}
+        if raceline is None
+        else {"line_x": _rounded(raceline.x, 2), "line_y": _rounded(raceline.y, 2)}
+    )
     _write(
         path,
-        {
+        line | {
             "name": track.name,
             "length": round(track.length, 2),
             "x": _rounded(track.x, 2), "y": _rounded(track.y, 2),
