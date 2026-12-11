@@ -1,0 +1,4 @@
+{
+  "eval_mean_return_100_episodes": 500.0,
+  "train_seconds": 44.6
+}

@@ -1,0 +1,8 @@
+{
+  "seed": 2,
+  "iterations": 150,
+  "episodes_per_batch": 8,
+  "lr": 0.005,
+  "gamma": 0.99,
+  "hidden": 64
+}
