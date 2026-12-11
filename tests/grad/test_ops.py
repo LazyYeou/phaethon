@@ -64,6 +64,23 @@ CASES: list[Case] = [
         lambda a: a.max(axis=-1, keepdims=True),
         [normal(3, 4)],
     ),
+    ("matmul", lambda a, b: a @ b, np.matmul, [normal(5, 3), normal(3, 4)]),
+    ("matmul_batched", lambda a, b: a @ b, np.matmul, [normal(2, 5, 3), normal(3, 4)]),
+    ("reshape", lambda a: a.reshape(4, 3), lambda a: a.reshape(4, 3), [normal(2, 6)]),
+    ("reshape_infer", lambda a: a.reshape(-1), lambda a: a.reshape(-1), [normal(2, 3)]),
+    ("transpose", lambda a: a.T, lambda a: a.T, [normal(3, 4)]),
+    (
+        "transpose_axes",
+        lambda a: a.transpose(1, 2, 0),
+        lambda a: a.transpose(1, 2, 0),
+        [normal(2, 3, 4)],
+    ),
+    (
+        "mlp_layer",
+        lambda x, w, b: (x @ w + b).tanh().mean(),
+        lambda x, w, b: np.tanh(x @ w + b).mean(),
+        [normal(8, 3), normal(3, 5), normal(5)],
+    ),
 ]
 
 
@@ -91,6 +108,17 @@ def test_reductions_keep_float32() -> None:
     assert y.dtype == np.float32
     y.backward()
     assert x.grad is not None and x.grad.dtype == np.float32
+
+
+def test_matmul_rejects_vectors() -> None:
+    with pytest.raises(ValueError):
+        _ = Tensor(np.ones(3)) @ Tensor(np.ones((3, 2)))
+
+
+def test_matmul_with_ndarray_left_operand() -> None:
+    w = Tensor(np.ones((3, 2)), requires_grad=True)
+    (np.ones((4, 3)) @ w).backward(np.ones((4, 2)))
+    np.testing.assert_array_equal(w.grad, np.full((3, 2), 4.0))
 
 
 def test_sigmoid_softplus_stable_for_large_inputs() -> None:

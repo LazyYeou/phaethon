@@ -187,6 +187,41 @@ class Tensor:
         a = self.data
         return self._result(a**exponent, (self,), lambda g: (g * exponent * a ** (exponent - 1),))
 
+    def __matmul__(self, other: Operand) -> Tensor:
+        """Matrix product of (..., n, k) @ (..., k, m) -> (..., n, m); batch dims broadcast."""
+        o = self._lift(other)
+        a, b = self.data, o.data
+        if a.ndim < 2 or b.ndim < 2:
+            raise ValueError("matmul needs operands with ndim >= 2")
+        return self._result(
+            a @ b,
+            (self, o),
+            lambda g: (
+                unbroadcast(g @ np.swapaxes(b, -1, -2), a.shape),
+                unbroadcast(np.swapaxes(a, -1, -2) @ g, b.shape),
+            ),
+        )
+
+    def __rmatmul__(self, other: Operand) -> Tensor:
+        return self._lift(other) @ self
+
+    # ---- shape ----------------------------------------------------------
+
+    def reshape(self, *shape: int) -> Tensor:
+        """Reshape to ``shape``; one dimension may be -1."""
+        old = self.shape
+        return self._result(self.data.reshape(shape), (self,), lambda g: (g.reshape(old),))
+
+    def transpose(self, *axes: int) -> Tensor:
+        """Permute axes; reverses them when none are given."""
+        perm = axes or tuple(reversed(range(self.ndim)))
+        inverse = tuple(int(i) for i in np.argsort(perm))
+        return self._result(self.data.transpose(perm), (self,), lambda g: (g.transpose(inverse),))
+
+    @property
+    def T(self) -> Tensor:
+        return self.transpose()
+
     # ---- elementwise ----------------------------------------------------
 
     def exp(self) -> Tensor:
