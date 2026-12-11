@@ -14,6 +14,16 @@ export interface TrackData {
   left_y: number[];
   right_x: number[];
   right_y: number[];
+  line_x?: number[]; // reference racing line, when exported
+  line_y?: number[];
+}
+
+/** OpenStreetMap surroundings in the track frame (scripts/osm_scenery.py). */
+export interface Scenery {
+  polygons: Record<string, number[][][]>; // class -> polygons -> rings -> [x0, y0, x1, y1, ...]
+  lines: Record<string, number[][]>; // class -> polylines
+  bounds: number[];
+  attribution: string;
 }
 
 export interface Lap {
@@ -61,6 +71,14 @@ async function fetchJson<T>(path: string): Promise<T> {
 
 export const loadIndex = () => fetchJson<Index>("index.json");
 export const loadTrack = (name: string) => fetchJson<TrackData>(`tracks/${name}.json.gz`);
+/** Scenery is optional: circuits without an OSM match fall back to generated scenery. */
+export async function loadScenery(track: string): Promise<Scenery | null> {
+  try {
+    return await fetchJson<Scenery>(`scenery/${track}.json.gz`);
+  } catch {
+    return null;
+  }
+}
 export const loadLap = (run: string, track: string) =>
   fetchJson<Lap>(`${run}/${track}.json.gz`);
 

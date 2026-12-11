@@ -4,10 +4,12 @@ import {
   type Index,
   type Lap,
   type Sample,
+  type Scenery,
   type TrackData,
   duration,
   loadIndex,
   loadLap,
+  loadScenery,
   loadTrack,
   sampleAt,
   timeAtDistance,
@@ -98,7 +100,7 @@ let showSpeed = false;
 const view = { cx: 0, cy: 0, scale: 6 };
 const cache = { canvas: document.createElement("canvas"), key: "" };
 
-function buildScene(track: TrackData, a: Lap, b: Lap | null): Scene {
+function buildScene(track: TrackData, a: Lap, b: Lap | null, scenery: Scenery | null): Scene {
   const vs = b ? [...a.v, ...b.v] : a.v;
   const vMin = Math.min(...vs);
   const vMax = Math.max(...vs);
@@ -112,7 +114,7 @@ function buildScene(track: TrackData, a: Lap, b: Lap | null): Scene {
   const accels = [a, ...(b ? [b] : [])].flatMap((l) => [...l.ax, ...l.ay].map(Math.abs));
   return {
     track,
-    world: buildWorld(map.ctx, track),
+    world: buildWorld(map.ctx, track, scenery),
     a,
     b,
     speedPaths,
@@ -168,7 +170,7 @@ function drawMap(sa: Sample, sb: Sample | null): void {
   ];
   const worldToScreen = ctx.getTransform();
   if (follow) {
-    drawWorld(ctx, scene.world, k, rect);
+    drawWorldTiles(ctx, scene, k, rect);
   } else {
     // static camera: render the scenery once and reuse the bitmap
     const key = `${scene.track.name},${view.cx},${view.cy},${k},${map.canvas.width},${map.canvas.height}`;
@@ -197,6 +199,78 @@ function drawMap(sa: Sample, sb: Sample | null): void {
   drawCar(ctx, sa, LIVERIES[0], grow, 1);
 }
 
+// Moving camera: the scenery is rasterised into 512 px tiles per zoom level (half-octave
+// steps) and reused while the car drives; only tiles coming into view are rendered.
+const TILE_PX = 512;
+const MAX_TILES = 64;
+const tiles = new Map<string, HTMLCanvasElement>(); // insertion order = LRU order
+let tilesFor = "";
+
+function worldTile(world: World, level: number, tx: number, ty: number, m: number): HTMLCanvasElement {
+  const key = `${level},${tx},${ty}`;
+  const hit = tiles.get(key);
+  if (hit) {
+    tiles.delete(key);
+    tiles.set(key, hit);
+    return hit;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = TILE_PX;
+  const c = canvas.getContext("2d")!;
+  const ppm = TILE_PX / m;
+  c.setTransform(ppm, 0, 0, -ppm, -tx * m * ppm, (ty + 1) * m * ppm);
+  drawWorld(c, world, level, [tx * m, ty * m, (tx + 1) * m, (ty + 1) * m]);
+  tiles.set(key, canvas);
+  if (tiles.size > MAX_TILES) tiles.delete(tiles.keys().next().value!);
+  return canvas;
+}
+
+function drawWorldTiles(
+  ctx: CanvasRenderingContext2D,
+  s: Scene,
+  k: number,
+  [x0, y0, x1, y1]: [number, number, number, number],
+): void {
+  if (tilesFor !== s.track.name) {
+    tiles.clear();
+    tilesFor = s.track.name;
+  }
+  const level = 2 ** (Math.round(Math.log2(k) * 2) / 2);
+  const m = TILE_PX / (level * map.dpr); // tile size in metres
+  for (let tx = Math.floor(x0 / m); tx <= Math.floor(x1 / m); tx++)
+    for (let ty = Math.floor(y0 / m); ty <= Math.floor(y1 / m); ty++) {
+      const img = worldTile(s.world, level, tx, ty, m);
+      ctx.save();
+      ctx.translate(tx * m, (ty + 1) * m);
+      ctx.scale(m / TILE_PX, -m / TILE_PX);
+      ctx.drawImage(img, 0, 0, TILE_PX + 0.75, TILE_PX + 0.75); // hide seams
+      ctx.restore();
+    }
+}
+
+// Chart backgrounds (grid, full-lap traces, G-G cloud) only change with the scene, so they
+// are drawn once into an offscreen layer; each frame only adds the moving markers.
+let sceneId = 0;
+const layers = new Map<Surface, { key: string; canvas: HTMLCanvasElement }>();
+
+function withStaticLayer(sf: Surface, draw: (c: CanvasRenderingContext2D) => void): void {
+  const key = `${sceneId},${sf.canvas.width},${sf.canvas.height}`;
+  let layer = layers.get(sf);
+  if (!layer || layer.key !== key) {
+    const canvas = layer?.canvas ?? document.createElement("canvas");
+    canvas.width = sf.canvas.width;
+    canvas.height = sf.canvas.height;
+    const c = canvas.getContext("2d")!;
+    c.setTransform(sf.dpr, 0, 0, sf.dpr, 0, 0);
+    draw(c);
+    layer = { key, canvas };
+    layers.set(sf, layer);
+  }
+  sf.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  sf.ctx.drawImage(layer.canvas, 0, 0);
+  sf.ctx.setTransform(sf.dpr, 0, 0, sf.dpr, 0, 0);
+}
+
 const PAD = { l: 34, r: 10, t: 8, b: 18 };
 
 function traceGeometry() {
@@ -218,34 +292,37 @@ function drawTrace(sa: Sample, sb: Sample | null): void {
   ctx.clearRect(0, 0, w, h);
   if (!scene) return;
   const { ph, vTop, sx, sy } = traceGeometry();
-  ctx.font = CHART_FONT;
-  ctx.fillStyle = "#aab0bb";
-  ctx.strokeStyle = "rgba(255,255,255,0.1)";
-  ctx.lineWidth = 1;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  for (let v = 0; v <= vTop; v += 50) {
-    const y = sy(v / 3.6);
-    ctx.beginPath();
-    ctx.moveTo(PAD.l, y);
-    ctx.lineTo(w - PAD.r, y);
-    ctx.stroke();
-    if (v % 100 === 0) ctx.fillText(String(v), PAD.l - 6, y);
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  for (let km = 0; km * 1000 <= scene.track.length; km++) {
-    ctx.fillText(`${km} KM`, sx(km * 1000), PAD.t + ph + 4);
-  }
-  const line = (lap: Lap, color: string, width: number) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    lap.s.forEach((s, i) => (i ? ctx.lineTo(sx(s), sy(lap.v[i])) : ctx.moveTo(sx(s), sy(lap.v[i]))));
-    ctx.stroke();
-  };
-  if (scene.b) line(scene.b, COLOR_B, 1.25);
-  line(scene.a, COLOR_A, 1.5);
+  const sc = scene;
+  withStaticLayer(trace, (ctx) => {
+    ctx.font = CHART_FONT;
+    ctx.fillStyle = "#aab0bb";
+    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.lineWidth = 1;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let v = 0; v <= vTop; v += 50) {
+      const y = sy(v / 3.6);
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, y);
+      ctx.lineTo(w - PAD.r, y);
+      ctx.stroke();
+      if (v % 100 === 0) ctx.fillText(String(v), PAD.l - 6, y);
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (let km = 0; km * 1000 <= sc.track.length; km++) {
+      ctx.fillText(`${km} KM`, sx(km * 1000), PAD.t + ph + 4);
+    }
+    const line = (lap: Lap, color: string, width: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      lap.s.forEach((s, i) => (i ? ctx.lineTo(sx(s), sy(lap.v[i])) : ctx.moveTo(sx(s), sy(lap.v[i]))));
+      ctx.stroke();
+    };
+    if (sc.b) line(sc.b, COLOR_B, 1.25);
+    line(sc.a, COLOR_A, 1.5);
+  });
 
   ctx.strokeStyle = "rgba(255,210,0,0.6)";
   ctx.beginPath();
@@ -273,37 +350,42 @@ function drawGG(): void {
   const cx = w / 2;
   const cy = h / 2;
   const k = r / (scene.gMax * G);
-  ctx.font = CHART_FONT;
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = "rgba(255,255,255,0.12)";
-  ctx.fillStyle = "#aab0bb";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "bottom";
-  for (let g = 1; g <= scene.gMax; g++) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, g * G * k, 0, 2 * Math.PI);
-    ctx.stroke();
-    if (g % 2 === 0 || scene.gMax <= 3) ctx.fillText(`${g}G`, cx + g * G * k * 0.71 + 2, cy - g * G * k * 0.71);
-  }
-  ctx.beginPath();
-  ctx.moveTo(cx - r, cy);
-  ctx.lineTo(cx + r, cy);
-  ctx.moveTo(cx, cy - r);
-  ctx.lineTo(cx, cy + r);
-  ctx.stroke();
-  ctx.textAlign = "center";
-  ctx.fillText("ACCEL", cx, cy - r - 2);
-  ctx.textBaseline = "top";
-  ctx.fillText("BRAKE", cx, cy + r + 2);
   // x: lateral (left turn plotted left), y: longitudinal (accel up)
   const px = (ay: number) => cx - ay * k;
   const py = (ax: number) => cy - ax * k;
-  const cloud = (lap: Lap, color: string) => {
-    ctx.fillStyle = color;
-    ctx.globalAlpha = 0.2;
-    for (let i = 0; i < lap.ax.length; i += 2) ctx.fillRect(px(lap.ay[i]) - 1, py(lap.ax[i]) - 1, 2, 2);
-    ctx.globalAlpha = 1;
-  };
+  const sc = scene;
+  withStaticLayer(gg, (ctx) => {
+    ctx.font = CHART_FONT;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.fillStyle = "#aab0bb";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    for (let g = 1; g <= sc.gMax; g++) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, g * G * k, 0, 2 * Math.PI);
+      ctx.stroke();
+      if (g % 2 === 0 || sc.gMax <= 3) ctx.fillText(`${g}G`, cx + g * G * k * 0.71 + 2, cy - g * G * k * 0.71);
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillText("ACCEL", cx, cy - r - 2);
+    ctx.textBaseline = "top";
+    ctx.fillText("BRAKE", cx, cy + r + 2);
+    const cloud = (lap: Lap, color: string) => {
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.2;
+      for (let i = 0; i < lap.ax.length; i += 2) ctx.fillRect(px(lap.ay[i]) - 1, py(lap.ax[i]) - 1, 2, 2);
+      ctx.globalAlpha = 1;
+    };
+    if (sc.b) cloud(sc.b, COLOR_B);
+    cloud(sc.a, COLOR_A);
+  });
   const trail = (lap: Lap, color: string) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
@@ -324,8 +406,6 @@ function drawGG(): void {
     ctx.fill();
     ctx.stroke();
   };
-  if (scene.b) cloud(scene.b, COLOR_B);
-  cloud(scene.a, COLOR_A);
   if (scene.b) trail(scene.b, COLOR_B);
   trail(scene.a, COLOR_A);
 }
@@ -418,12 +498,14 @@ async function load(): Promise<void> {
   const hasB = runB !== "none" && (index.runs[runB] ?? []).includes(track);
   $("status").textContent = "Loading…";
   try {
-    const [t, a, b] = await Promise.all([
+    const [t, a, b, scenery] = await Promise.all([
       loadTrack(track),
       loadLap(runA, track),
       hasB ? loadLap(runB, track) : Promise.resolve(null),
+      loadScenery(track),
     ]);
-    scene = buildScene(t, a, b);
+    scene = buildScene(t, a, b, scenery);
+    sceneId++;
     $("status").textContent = "";
   } catch (err) {
     scene = null;
@@ -436,6 +518,7 @@ async function load(): Promise<void> {
   $("code-b").textContent = hasB ? code(runB) : "—";
   $("name-b").textContent = hasB ? runB : "no ghost";
   $("car-b").classList.toggle("ghosted", !hasB);
+  $("attribution").textContent = scene.world.attribution ?? "";
   $("tower").replaceChildren(towerRow("a", runA), ...(hasB ? [towerRow("b", runB)] : []));
   $("v-min").textContent = `${(scene.vMin * 3.6).toFixed(0)} KM/H`;
   $("v-max").textContent = `${(scene.vMax * 3.6).toFixed(0)} KM/H`;
@@ -558,9 +641,11 @@ async function main(): Promise<void> {
     $("status").textContent = "No runs in index.json.";
     return;
   }
-  fillSelect("run-a", runs, runs[0]);
-  fillSelect("run-b", runs, runs[1] ?? "none", ["none"]);
-  fillSelect("track", index.runs[runs[0]], "Monza");
+  // the racing-line run leads by default, with the next run as its ghost
+  const first = runs.includes("raceline") ? "raceline" : runs[0];
+  fillSelect("run-a", runs, first);
+  fillSelect("run-b", runs, runs.find((r) => r !== first) ?? "none", ["none"]);
+  fillSelect("track", index.runs[first], "Monza");
   await load();
 }
 
