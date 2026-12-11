@@ -37,3 +37,6 @@ Thumbs.db
 
 # Lokal
 .env
+
+# Checkpoints stay local; results/ keeps configs, logs and metrics
+results/**/*.npz
