@@ -1,0 +1,6 @@
+{
+  "eval_mean_return": -157.59292137772775,
+  "eval_std_return": 94.5581368332546,
+  "eval_episodes": 20,
+  "train_seconds": 373.7
+}
