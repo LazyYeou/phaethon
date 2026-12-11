@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any, TypeAlias
 
 import numpy as np
@@ -12,6 +13,19 @@ Array: TypeAlias = NDArray[Any]
 Grads: TypeAlias = tuple[Array, ...]
 Operand: TypeAlias = "Tensor | ArrayLike"
 Axis: TypeAlias = int | tuple[int, ...] | None
+
+_grad_enabled = True
+
+
+@contextmanager
+def no_grad() -> Iterator[None]:
+    """Inside this block ops record no graph (inference, target networks)."""
+    global _grad_enabled
+    previous, _grad_enabled = _grad_enabled, False
+    try:
+        yield
+    finally:
+        _grad_enabled = previous
 
 
 def unbroadcast(grad: Array, shape: tuple[int, ...]) -> Array:
@@ -64,6 +78,10 @@ class Tensor:
     def item(self) -> float:
         return float(self.data.item())
 
+    def detach(self) -> Tensor:
+        """A tensor sharing this data but cut from the graph."""
+        return Tensor(self.data)
+
     def __repr__(self) -> str:
         suffix = ", requires_grad=True" if self.requires_grad else ""
         return f"Tensor({self.data!r}{suffix})"
@@ -83,7 +101,8 @@ class Tensor:
         backward: Callable[[Array], Grads],
     ) -> Tensor:
         """Create an op output; ``backward`` maps its grad to one grad per parent."""
-        out = Tensor(data, requires_grad=any(p.requires_grad for p in parents))
+        requires_grad = _grad_enabled and any(p.requires_grad for p in parents)
+        out = Tensor(data, requires_grad=requires_grad)
         if out.requires_grad:
             out._parents = parents
             out._backward = backward
@@ -222,6 +241,18 @@ class Tensor:
     def T(self) -> Tensor:
         return self.transpose()
 
+    def __getitem__(self, index: Any) -> Tensor:
+        """NumPy indexing: slices, ints, None, Ellipsis, bool masks and integer arrays
+        (gather). Gradients of repeated integer indices accumulate."""
+        a = self.data
+
+        def backward(g: Array) -> Grads:
+            full = np.zeros_like(a)
+            np.add.at(full, index, g)
+            return (full,)
+
+        return self._result(np.asarray(a[index]), (self,), backward)
+
     # ---- elementwise ----------------------------------------------------
 
     def exp(self) -> Tensor:
@@ -306,3 +337,25 @@ def _normalize_axes(axis: Axis, ndim: int) -> tuple[int, ...]:
 def _sigmoid(x: Array) -> Array:
     """1 / (1 + exp(-x)) without overflow for large |x|."""
     return np.asarray(np.exp(-np.logaddexp(0.0, -x)))
+
+
+def concat(tensors: Sequence[Tensor], axis: int = 0) -> Tensor:
+    """Join tensors along an existing axis. Each: same shape except along ``axis``."""
+    if not tensors:
+        raise ValueError("concat needs at least one tensor")
+    sizes = [t.shape[axis] for t in tensors]
+    splits = np.cumsum(sizes)[:-1]
+    return tensors[0]._result(
+        np.concatenate([t.data for t in tensors], axis=axis),
+        tuple(tensors),
+        lambda g: tuple(np.split(g, splits, axis=axis)),
+    )
+
+
+def stack(tensors: Sequence[Tensor], axis: int = 0) -> Tensor:
+    """Join same-shape tensors along a new axis."""
+    if not tensors:
+        raise ValueError("stack needs at least one tensor")
+    out = np.stack([t.data for t in tensors], axis=axis)
+    new_axis = axis % out.ndim
+    return tensors[0]._result(out, tuple(tensors), lambda g: tuple(np.moveaxis(g, new_axis, 0)))

@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from phaethon.grad import Tensor
+from phaethon.grad import Tensor, concat, stack
 
 torch = pytest.importorskip("torch")
 
@@ -132,3 +132,28 @@ def test_mlp_composite(data: st.DataObject) -> None:
         return ((x @ w1).tanh() @ w2 - 0.3) ** 2
 
     assert_parity(lambda *t: net(*t).mean(), lambda *t: net(*t).mean(), x, w1, w2)
+
+
+@settings(max_examples=25, deadline=None)
+@given(data=st.data())
+def test_gather(data: st.DataObject) -> None:
+    x = data.draw(arrays((4, 5), -3.0, 3.0))
+    rows = np.array(data.draw(st.lists(st.integers(0, 3), min_size=1, max_size=8)))
+    cols = np.array(data.draw(st.lists(st.integers(0, 4), min_size=len(rows), max_size=len(rows))))
+    assert_parity(
+        lambda a: a[rows, cols] + a[1:, ::2].sum(),
+        lambda a: a[torch.tensor(rows), torch.tensor(cols)] + a[1:, ::2].sum(),
+        x,
+    )
+
+
+@settings(max_examples=25, deadline=None)
+@given(data=st.data(), axis=st.integers(-2, 1))
+def test_concat_and_stack(data: st.DataObject, axis: int) -> None:
+    a, b = data.draw(arrays((2, 3), -3.0, 3.0)), data.draw(arrays((2, 3), -3.0, 3.0))
+    assert_parity(
+        lambda x, y: concat([x, y * x], axis), lambda x, y: torch.cat([x, y * x], axis), a, b
+    )
+    assert_parity(
+        lambda x, y: stack([x, y * x], axis), lambda x, y: torch.stack([x, y * x], axis), a, b
+    )
