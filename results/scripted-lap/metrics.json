@@ -1,0 +1,26 @@
+{
+  "Monza": {
+    "lap_time_s": 113.7,
+    "completed": true,
+    "length_m": 5790.7,
+    "max_speed_kmh": 347.2
+  },
+  "Spa": {
+    "lap_time_s": 156.95,
+    "completed": true,
+    "length_m": 7000.8,
+    "max_speed_kmh": 343.1
+  },
+  "Silverstone": {
+    "lap_time_s": 142.2,
+    "completed": true,
+    "length_m": 5887.4,
+    "max_speed_kmh": 314.2
+  },
+  "Suzuka": {
+    "lap_time_s": 140.55,
+    "completed": true,
+    "length_m": 5803.4,
+    "max_speed_kmh": 307.5
+  }
+}
