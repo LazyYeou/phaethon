@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+coverage.xml
+htmlcov/
+
+# Data sirkuit TUMFTM (LGPL-3.0, diunduh lewat scripts/download_tracks.py)
+data/
+
+# Artefak training besar (results/ hanya berisi config, metrics, curves)
+checkpoints/
+*.ckpt
+runs/
+telemetry/
+
+# Viewer
+node_modules/
+viewer/dist/
+
+# Docs
+site/
+
+# Editor dan OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Lokal
+.env
