@@ -1,0 +1,187 @@
+"""Tensor with reverse-mode automatic differentiation on top of NumPy."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, TypeAlias
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+Array: TypeAlias = NDArray[Any]
+Grads: TypeAlias = tuple[Array, ...]
+Operand: TypeAlias = "Tensor | ArrayLike"
+
+
+def unbroadcast(grad: Array, shape: tuple[int, ...]) -> Array:
+    """Sum ``grad`` back down to ``shape``, undoing NumPy broadcasting.
+
+    grad: (*broadcast_shape,) gradient of a broadcast result.
+    Returns: (*shape,) gradient for the operand that had ``shape``.
+    """
+    extra = grad.ndim - len(shape)
+    if extra > 0:
+        grad = grad.sum(axis=tuple(range(extra)))
+    axes = tuple(i for i, n in enumerate(shape) if n == 1 and grad.shape[i] != 1)
+    if axes:
+        grad = grad.sum(axis=axes, keepdims=True)
+    return np.asarray(grad)
+
+
+class Tensor:
+    """N-dimensional array that records operations for reverse-mode autodiff.
+
+    data: (*shape,) floating array. Non-float input is cast to float32.
+    grad: (*shape,) accumulated gradient, set on leaf tensors by ``backward``.
+    """
+
+    # Make ``ndarray <op> Tensor`` dispatch to Tensor's reflected operator.
+    __array_ufunc__ = None
+
+    def __init__(self, data: ArrayLike, requires_grad: bool = False) -> None:
+        arr = np.asarray(data)
+        if not np.issubdtype(arr.dtype, np.floating):
+            arr = arr.astype(np.float32)
+        self.data: Array = arr
+        self.grad: Array | None = None
+        self.requires_grad = requires_grad
+        self._parents: tuple[Tensor, ...] = ()
+        self._backward: Callable[[Array], Grads] | None = None
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self.data.shape
+
+    @property
+    def ndim(self) -> int:
+        return self.data.ndim
+
+    @property
+    def dtype(self) -> np.dtype[Any]:
+        return self.data.dtype
+
+    def item(self) -> float:
+        return float(self.data.item())
+
+    def __repr__(self) -> str:
+        suffix = ", requires_grad=True" if self.requires_grad else ""
+        return f"Tensor({self.data!r}{suffix})"
+
+    # ---- graph plumbing -------------------------------------------------
+
+    def _lift(self, other: Operand) -> Tensor:
+        """Wrap a constant as a Tensor with this tensor's dtype."""
+        if isinstance(other, Tensor):
+            return other
+        return Tensor(np.asarray(other, dtype=self.data.dtype))
+
+    def _result(
+        self,
+        data: Array,
+        parents: tuple[Tensor, ...],
+        backward: Callable[[Array], Grads],
+    ) -> Tensor:
+        """Create an op output; ``backward`` maps its grad to one grad per parent."""
+        out = Tensor(data, requires_grad=any(p.requires_grad for p in parents))
+        if out.requires_grad:
+            out._parents = parents
+            out._backward = backward
+        return out
+
+    def _topo_order(self) -> list[Tensor]:
+        """Nodes reachable from ``self``, every node after all of its parents."""
+        order: list[Tensor] = []
+        visited: set[int] = set()
+        stack: list[tuple[Tensor, bool]] = [(self, False)]
+        while stack:  # iterative DFS: deep graphs must not hit the recursion limit
+            node, expanded = stack.pop()
+            if expanded:
+                order.append(node)
+                continue
+            if id(node) in visited:
+                continue
+            visited.add(id(node))
+            stack.append((node, True))
+            stack.extend((p, False) for p in node._parents if id(p) not in visited)
+        return order
+
+    def backward(self, grad: ArrayLike | None = None) -> None:
+        """Backpropagate from this tensor and accumulate into leaf ``.grad``.
+
+        grad: (*self.shape,) upstream gradient. Optional only for single-element tensors.
+        """
+        if not self.requires_grad:
+            raise RuntimeError("backward() on a tensor that does not require grad")
+        if grad is None:
+            if self.data.size != 1:
+                raise RuntimeError("grad must be given for non-scalar outputs")
+            seed = np.ones_like(self.data)
+        else:
+            seed = np.asarray(grad, dtype=self.data.dtype)
+            if seed.shape != self.shape:
+                raise ValueError(f"grad shape {seed.shape} != tensor shape {self.shape}")
+
+        grads: dict[int, Array] = {id(self): seed}
+        for node in reversed(self._topo_order()):
+            g = grads.pop(id(node), None)
+            if g is None:
+                continue
+            if node._backward is None:
+                node.grad = np.array(g) if node.grad is None else node.grad + g
+                continue
+            for parent, pg in zip(node._parents, node._backward(g), strict=True):
+                if parent.requires_grad:
+                    key = id(parent)
+                    grads[key] = grads[key] + pg if key in grads else pg
+
+    # ---- arithmetic -----------------------------------------------------
+
+    def __add__(self, other: Operand) -> Tensor:
+        o = self._lift(other)
+        a_shape, b_shape = self.shape, o.shape
+        return self._result(
+            self.data + o.data,
+            (self, o),
+            lambda g: (unbroadcast(g, a_shape), unbroadcast(g, b_shape)),
+        )
+
+    __radd__ = __add__
+
+    def __neg__(self) -> Tensor:
+        return self._result(-self.data, (self,), lambda g: (-g,))
+
+    def __sub__(self, other: Operand) -> Tensor:
+        return self + (-self._lift(other))
+
+    def __rsub__(self, other: Operand) -> Tensor:
+        return self._lift(other) - self
+
+    def __mul__(self, other: Operand) -> Tensor:
+        o = self._lift(other)
+        a, b = self.data, o.data
+        return self._result(
+            a * b,
+            (self, o),
+            lambda g: (unbroadcast(g * b, a.shape), unbroadcast(g * a, b.shape)),
+        )
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, other: Operand) -> Tensor:
+        o = self._lift(other)
+        a, b = self.data, o.data
+        return self._result(
+            a / b,
+            (self, o),
+            lambda g: (unbroadcast(g / b, a.shape), unbroadcast(-g * a / (b * b), b.shape)),
+        )
+
+    def __rtruediv__(self, other: Operand) -> Tensor:
+        return self._lift(other) / self
+
+    def __pow__(self, exponent: float) -> Tensor:
+        """Elementwise power with a constant scalar exponent."""
+        if not isinstance(exponent, int | float):
+            raise TypeError("only constant scalar exponents are supported")
+        a = self.data
+        return self._result(a**exponent, (self,), lambda g: (g * exponent * a ** (exponent - 1),))

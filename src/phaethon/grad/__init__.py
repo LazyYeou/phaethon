@@ -1,0 +1,5 @@
+"""Reverse-mode autograd engine on NumPy."""
+
+from phaethon.grad.tensor import Tensor
+
+__all__ = ["Tensor"]
