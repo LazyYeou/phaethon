@@ -1,0 +1,11 @@
+env: LunarLanderContinuous-v3
+total_steps: 1000000
+num_envs: 16
+num_steps: 1024
+epochs: 4
+num_minibatches: 256
+lr: 0.0003
+gamma: 0.999
+gae_lambda: 0.98
+ent_coef: 0.01
+hidden: 64
