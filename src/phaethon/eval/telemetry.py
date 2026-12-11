@@ -113,7 +113,7 @@ def write_index(out_dir: Path) -> dict[str, Any]:
     runs = {
         d.name: sorted(p.name.removesuffix(".json.gz") for p in d.glob("*.json.gz"))
         for d in sorted(out_dir.iterdir())
-        if d.is_dir() and d.name != "tracks"
+        if d.is_dir() and d.name not in {"tracks", "scenery"}
     }
     index = {"tracks": tracks, "runs": runs}
     (out_dir / "index.json").write_text(json.dumps(index, indent=2) + "\n", newline="\n")
