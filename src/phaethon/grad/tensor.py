@@ -185,3 +185,45 @@ class Tensor:
             raise TypeError("only constant scalar exponents are supported")
         a = self.data
         return self._result(a**exponent, (self,), lambda g: (g * exponent * a ** (exponent - 1),))
+
+    # ---- elementwise ----------------------------------------------------
+
+    def exp(self) -> Tensor:
+        out = np.exp(self.data)
+        return self._result(out, (self,), lambda g: (g * out,))
+
+    def log(self) -> Tensor:
+        a = self.data
+        return self._result(np.log(a), (self,), lambda g: (g / a,))
+
+    def sqrt(self) -> Tensor:
+        out = np.sqrt(self.data)
+        return self._result(out, (self,), lambda g: (g * 0.5 / out,))
+
+    def tanh(self) -> Tensor:
+        out = np.tanh(self.data)
+        return self._result(out, (self,), lambda g: (g * (1.0 - out * out),))
+
+    def relu(self) -> Tensor:
+        mask = self.data > 0
+        return self._result(self.data * mask, (self,), lambda g: (g * mask,))
+
+    def sigmoid(self) -> Tensor:
+        out = _sigmoid(self.data)
+        return self._result(out, (self,), lambda g: (g * out * (1.0 - out),))
+
+    def softplus(self) -> Tensor:
+        """log(1 + exp(x)), computed without overflow."""
+        a = self.data
+        return self._result(np.logaddexp(0.0, a), (self,), lambda g: (g * _sigmoid(a),))
+
+    def clip(self, low: float, high: float) -> Tensor:
+        """Clamp to [low, high]; gradient passes where low <= x <= high, as in torch.clamp."""
+        a = self.data
+        mask = (a >= low) & (a <= high)
+        return self._result(np.clip(a, low, high), (self,), lambda g: (g * mask,))
+
+
+def _sigmoid(x: Array) -> Array:
+    """1 / (1 + exp(-x)) without overflow for large |x|."""
+    return np.asarray(np.exp(-np.logaddexp(0.0, -x)))
