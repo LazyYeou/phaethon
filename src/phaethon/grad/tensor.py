@@ -11,6 +11,7 @@ from numpy.typing import ArrayLike, NDArray
 Array: TypeAlias = NDArray[Any]
 Grads: TypeAlias = tuple[Array, ...]
 Operand: TypeAlias = "Tensor | ArrayLike"
+Axis: TypeAlias = int | tuple[int, ...] | None
 
 
 def unbroadcast(grad: Array, shape: tuple[int, ...]) -> Array:
@@ -222,6 +223,49 @@ class Tensor:
         a = self.data
         mask = (a >= low) & (a <= high)
         return self._result(np.clip(a, low, high), (self,), lambda g: (g * mask,))
+
+    # ---- reductions -----------------------------------------------------
+
+    def sum(self, axis: Axis = None, keepdims: bool = False) -> Tensor:
+        """Sum over ``axis`` (all axes if None)."""
+        axes = _normalize_axes(axis, self.ndim)
+        shape = self.shape
+
+        def backward(g: Array) -> Grads:
+            if not keepdims:
+                g = np.expand_dims(g, axes)
+            return (np.broadcast_to(g, shape),)
+
+        return self._result(np.sum(self.data, axis=axes, keepdims=keepdims), (self,), backward)
+
+    def mean(self, axis: Axis = None, keepdims: bool = False) -> Tensor:
+        """Mean over ``axis`` (all axes if None)."""
+        axes = _normalize_axes(axis, self.ndim)
+        count = int(np.prod([self.shape[i] for i in axes]))
+        return self.sum(axes, keepdims) / count
+
+    def max(self, axis: Axis = None, keepdims: bool = False) -> Tensor:
+        """Max over ``axis``. Tied maxima share the gradient equally, as in torch.amax."""
+        axes = _normalize_axes(axis, self.ndim)
+        out = np.max(self.data, axis=axes, keepdims=True)
+        mask = self.data == out
+        weight = (mask / mask.sum(axis=axes, keepdims=True)).astype(self.dtype)
+
+        def backward(g: Array) -> Grads:
+            if not keepdims:
+                g = np.expand_dims(g, axes)
+            return (g * weight,)
+
+        data = out if keepdims else np.squeeze(out, axis=axes)
+        return self._result(data, (self,), backward)
+
+
+def _normalize_axes(axis: Axis, ndim: int) -> tuple[int, ...]:
+    """Turn an axis argument into a tuple of non-negative axis indices."""
+    if axis is None:
+        return tuple(range(ndim))
+    axes = (axis,) if isinstance(axis, int) else axis
+    return tuple(a % ndim for a in axes)
 
 
 def _sigmoid(x: Array) -> Array:
