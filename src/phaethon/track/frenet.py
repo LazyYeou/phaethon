@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
-from phaethon.track.spline import Track
+from phaethon.track.spline import Track, build_track
 
 F64 = NDArray[np.float64]
 
@@ -59,3 +59,34 @@ def progress(s_new: F64, s_old: F64, length: float) -> F64:
 def nearest_index(track: Track, x: float, y: float) -> int:
     """Global nearest centerline index; only for initialization (O(M))."""
     return int(np.argmin((track.x - x) ** 2 + (track.y - y) ** 2))
+
+
+def clamp_to_track(track: Track, line: Track, margin: float, smooth_m: float = 15.0) -> Track:
+    """Pull a closed path back inside the track so it stays ``margin`` metres from both edges.
+
+    Reference racing lines can graze or slightly cross the resampled edges in hairpins; a
+    car centred on such a line would be judged off track. Corrections are spread over
+    +-``smooth_m`` so the path stays smooth (no curvature spikes).
+    """
+    m = line.num_points
+    idx = np.array([nearest_index(track, line.x[0], line.y[0])])
+    corr = np.zeros(m)  # signed lateral shift needed at each point
+    nearest = np.zeros(m, dtype=np.int64)
+    for i in range(m):
+        f = project(track, line.x[[i]], line.y[[i]], line.psi[[i]], idx)
+        idx = f.idx
+        j = nearest[i] = int(idx[0])
+        corr[i] = np.clip(f.d[0], -(track.w_right[j] - margin), track.w_left[j] - margin) - f.d[0]
+    if not np.any(corr):
+        return line
+    half = max(1, round(smooth_m / line.ds))
+    offsets = np.arange(-half, half + 1)
+    window = (np.arange(m)[:, None] + offsets) % m
+    # dilate (largest |shift| nearby, sign kept) so smoothing does not shrink the peak
+    dilated = corr[window][np.arange(m), np.argmax(np.abs(corr[window]), axis=1)]
+    kernel = np.hanning(2 * half + 3)[1:-1]
+    shift = dilated[window] @ (kernel / kernel.sum())
+    x = line.x + shift * track.normal[nearest, 0]
+    y = line.y + shift * track.normal[nearest, 1]
+    ones = np.ones(m)
+    return build_track(line.name, x, y, ones, ones, line.ds)
