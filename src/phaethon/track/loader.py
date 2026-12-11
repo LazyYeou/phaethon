@@ -34,3 +34,16 @@ def load_track(name: str, ds: float = 1.0, data_dir: Path = DATA_DIR) -> Track:
         raise FileNotFoundError(f"{path} missing; run `uv run python scripts/download_tracks.py`")
     d = read_centerline(path)
     return build_track(name, d[:, 0], d[:, 1], d[:, 2], d[:, 3], ds)
+
+
+@cache
+def load_raceline(name: str, ds: float = 1.0, data_dir: Path = DATA_DIR) -> Track:
+    """Reference minimum-curvature racing line as a closed path (widths are placeholders)."""
+    path = data_dir / "racelines" / f"{name}.csv"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} missing; run `uv run python scripts/download_tracks.py`")
+    d = np.loadtxt(path, delimiter=",", comments="#", dtype=np.float64, ndmin=2)
+    if d.shape[1] != 2 or len(d) < 4:
+        raise ValueError(f"{path.name}: expected (M>=4, 2) columns, got {d.shape}")
+    ones = np.ones(len(d))
+    return build_track(f"{name}-raceline", d[:, 0], d[:, 1], ones, ones, ds)

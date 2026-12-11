@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from phaethon.track.loader import available_tracks, load_track, read_centerline
+from phaethon.track.loader import available_tracks, load_raceline, load_track, read_centerline
 from phaethon.track.spline import Track
 
 from .conftest import RADIUS, WIDTH, needs_data
@@ -50,3 +50,9 @@ def test_all_downloaded_tracks_load() -> None:
 @needs_data
 def test_monza_matches_known_length() -> None:
     assert load_track("Monza").length == pytest.approx(5793, rel=0.01)
+
+
+@needs_data
+def test_raceline_is_a_closed_path_shorter_than_centerline() -> None:
+    center, line = load_track("Monza"), load_raceline("Monza")
+    assert 0.95 * center.length < line.length < center.length
