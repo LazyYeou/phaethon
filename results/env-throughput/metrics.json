@@ -1,0 +1,39 @@
+{
+  "meta": {
+    "model": "kinematic",
+    "action_repeat": 5,
+    "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel"
+  },
+  "rows": [
+    {
+      "num_envs": 16,
+      "num_tracks": 1,
+      "env_steps_per_s": 12381
+    },
+    {
+      "num_envs": 64,
+      "num_tracks": 1,
+      "env_steps_per_s": 12753
+    },
+    {
+      "num_envs": 256,
+      "num_tracks": 1,
+      "env_steps_per_s": 11676
+    },
+    {
+      "num_envs": 16,
+      "num_tracks": 5,
+      "env_steps_per_s": 10957
+    },
+    {
+      "num_envs": 64,
+      "num_tracks": 5,
+      "env_steps_per_s": 22865
+    },
+    {
+      "num_envs": 256,
+      "num_tracks": 5,
+      "env_steps_per_s": 18036
+    }
+  ]
+}
