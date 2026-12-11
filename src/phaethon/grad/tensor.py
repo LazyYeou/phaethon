@@ -254,9 +254,9 @@ class Tensor:
         return self._result(np.logaddexp(0.0, a), (self,), lambda g: (g * _sigmoid(a),))
 
     def clip(self, low: float, high: float) -> Tensor:
-        """Clamp to [low, high]; gradient passes where low <= x <= high, as in torch.clamp."""
+        """Clamp to [low, high]; gradient passes only where low < x < high, as in torch.clamp."""
         a = self.data
-        mask = (a >= low) & (a <= high)
+        mask = (a > low) & (a < high)
         return self._result(np.clip(a, low, high), (self,), lambda g: (g * mask,))
 
     # ---- reductions -----------------------------------------------------
