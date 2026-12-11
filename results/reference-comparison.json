@@ -1,0 +1,58 @@
+[
+  {
+    "algo": "ppo",
+    "task": "pendulum",
+    "phaethon": -162.0,
+    "phaethon_std": 1.8,
+    "sb3": -176.9,
+    "sb3_std": 21.3,
+    "seeds": [
+      3,
+      3
+    ],
+    "relative_gap": 0.084,
+    "within_10pct": true
+  },
+  {
+    "algo": "ppo",
+    "task": "lunarlander",
+    "phaethon": 277.4,
+    "phaethon_std": 4.8,
+    "sb3": 279.6,
+    "sb3_std": 6.6,
+    "seeds": [
+      3,
+      3
+    ],
+    "relative_gap": -0.008,
+    "within_10pct": true
+  },
+  {
+    "algo": "sac",
+    "task": "pendulum",
+    "phaethon": -150.9,
+    "phaethon_std": 3.1,
+    "sb3": -150.5,
+    "sb3_std": 1.9,
+    "seeds": [
+      3,
+      3
+    ],
+    "relative_gap": -0.003,
+    "within_10pct": true
+  },
+  {
+    "algo": "sac",
+    "task": "lunarlander",
+    "phaethon": 266.4,
+    "phaethon_std": 5.2,
+    "sb3": 272.5,
+    "sb3_std": 5.1,
+    "seeds": [
+      3,
+      3
+    ],
+    "relative_gap": -0.022,
+    "within_10pct": true
+  }
+]
