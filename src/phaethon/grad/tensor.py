@@ -10,7 +10,8 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 Array: TypeAlias = NDArray[Any]
-Grads: TypeAlias = tuple[Array, ...]
+# One gradient per parent; None means the parent needs none (skipped by backward).
+Grads: TypeAlias = tuple[Array | None, ...]
 Operand: TypeAlias = "Tensor | ArrayLike"
 Axis: TypeAlias = int | tuple[int, ...] | None
 
@@ -150,7 +151,7 @@ class Tensor:
                 node.grad = np.array(g) if node.grad is None else node.grad + g
                 continue
             for parent, pg in zip(node._parents, node._backward(g), strict=True):
-                if parent.requires_grad:
+                if parent.requires_grad and pg is not None:
                     key = id(parent)
                     grads[key] = grads[key] + pg if key in grads else pg
 
@@ -212,12 +213,13 @@ class Tensor:
         a, b = self.data, o.data
         if a.ndim < 2 or b.ndim < 2:
             raise ValueError("matmul needs operands with ndim >= 2")
+        need_a, need_b = self.requires_grad, o.requires_grad  # skip unneeded products
         return self._result(
             a @ b,
             (self, o),
             lambda g: (
-                unbroadcast(g @ np.swapaxes(b, -1, -2), a.shape),
-                unbroadcast(np.swapaxes(a, -1, -2) @ g, b.shape),
+                unbroadcast(g @ np.swapaxes(b, -1, -2), a.shape) if need_a else None,
+                unbroadcast(np.swapaxes(a, -1, -2) @ g, b.shape) if need_b else None,
             ),
         )
 
