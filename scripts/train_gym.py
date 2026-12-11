@@ -1,7 +1,8 @@
-"""Validate PPO on a standard Gymnasium task before using it for racing.
+"""Validate PPO or SAC on a standard Gymnasium task before using it for racing.
 
-Usage: uv run python scripts/train_ppo_gym.py configs/ppo/pendulum.yaml --seed 0
-Writes results/ppo-<config>/seed-<n>/{config.yaml, log.jsonl, metrics.json, agent.npz}.
+Usage: uv run python scripts/train_gym.py configs/<algo>/<name>.yaml --seed 0
+The algorithm is the config's folder name (ppo or sac).
+Writes results/<algo>-<name>/seed-<n>/{config.yaml, log.jsonl, metrics.json, agent.npz}.
 """
 
 from __future__ import annotations
@@ -21,8 +22,8 @@ import gymnasium as gym
 import numpy as np
 import yaml
 
+from phaethon.rl import ppo, sac
 from phaethon.rl.logger import JSONLLogger
-from phaethon.rl.ppo import PPOConfig, evaluate, train
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,10 +37,12 @@ def main() -> None:
 
     raw = yaml.safe_load(args.config.read_text())
     env_id = raw.pop("env")
-    cfg = PPOConfig(**raw, seed=args.seed)
+    algo = args.config.parent.name
+    module = {"ppo": ppo, "sac": sac}[algo]
+    cfg = (ppo.PPOConfig if algo == "ppo" else sac.SACConfig)(**raw, seed=args.seed)
     make_env = partial(gym.make, env_id)
 
-    out = ROOT / "results" / f"ppo-{args.config.stem}" / f"seed-{args.seed}"
+    out = ROOT / "results" / f"{algo}-{args.config.stem}" / f"seed-{args.seed}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "log.jsonl").unlink(missing_ok=True)
     commit = subprocess.run(
@@ -50,9 +53,14 @@ def main() -> None:
 
     start = time.perf_counter()
     with JSONLLogger(out / "log.jsonl", echo=True) as logger:
-        agent = train(make_env, cfg, logger)
+        agent = module.train(make_env, cfg, logger)  # type: ignore[arg-type]
     agent.save(out / "agent.npz")
-    returns = evaluate(agent, make_env, args.eval_episodes, seed=1_000_000 + args.seed)
+    returns = module.evaluate(
+        agent,
+        make_env,  # type: ignore[arg-type]
+        args.eval_episodes,
+        seed=1_000_000 + args.seed,
+    )
     metrics = {
         "eval_mean_return": float(np.mean(returns)),
         "eval_std_return": float(np.std(returns)),
