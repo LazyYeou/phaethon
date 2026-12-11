@@ -11,6 +11,7 @@ dependencies = [
     "gymnasium>=1.0",
     "numpy>=2.0",
     "pyyaml>=6.0",
+    "scipy>=1.13",
 ]
 
 [dependency-groups]
@@ -23,6 +24,7 @@ dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "ruff>=0.8",
+    "scipy-stubs>=1.17.1.5",
     "stable-baselines3>=2.4",
     "torch>=2.5",
     "types-pyyaml>=6.0.12.20261206",
